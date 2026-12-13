@@ -63,39 +63,64 @@ jobs:
       - name: Restore Auth State Secrets
         run: |
           mkdir -p auth
-          echo "${{ secrets.NAUKRI_AUTH_STATE }}" | base64 -d > auth/naukri-state.json 2>/dev/null || true
-          echo "${{ secrets.INSTAHYRE_AUTH_STATE }}" | base64 -d > auth/instahyre-state.json 2>/dev/null || true
-          echo "${{ secrets.WELLFOUND_AUTH_STATE }}" | base64 -d > auth/wellfound-state.json 2>/dev/null || true
-          echo "${{ secrets.CUTSHORT_AUTH_STATE }}" | base64 -d > auth/cutshort-state.json 2>/dev/null || true
-          echo "${{ secrets.HIRIST_AUTH_STATE }}" | base64 -d > auth/hirist-state.json 2>/dev/null || true
-          echo "${{ secrets.FOUNDIT_AUTH_STATE }}" | base64 -d > auth/foundit-state.json 2>/dev/null || true
-          echo "${{ secrets.SHINE_AUTH_STATE }}" | base64 -d > auth/shine-state.json 2>/dev/null || true
+          restore_secret() {
+            local val="$1"
+            local out="$2"
+            if [ -n "$val" ] && echo "$val" | base64 -d > "$out" 2>/dev/null && [ -s "$out" ]; then
+              echo "✅ Restored $out ($(wc -c < "$out") bytes)"
+            else
+              rm -f "$out"
+              echo "⚠️ Skipped $out (secret missing or invalid)"
+            fi
+          }
+          restore_secret "${{ secrets.NAUKRI_AUTH_STATE }}" "auth/naukri-state.json"
+          restore_secret "${{ secrets.INSTAHYRE_AUTH_STATE }}" "auth/instahyre-state.json"
+          restore_secret "${{ secrets.WELLFOUND_AUTH_STATE }}" "auth/wellfound-state.json"
+          restore_secret "${{ secrets.CUTSHORT_AUTH_STATE }}" "auth/cutshort-state.json"
+          restore_secret "${{ secrets.HIRIST_AUTH_STATE }}" "auth/hirist-state.json"
+          restore_secret "${{ secrets.FOUNDIT_AUTH_STATE }}" "auth/foundit-state.json"
+          restore_secret "${{ secrets.SHINE_AUTH_STATE }}" "auth/shine-state.json"
 
       - name: Determine Mode & Natural Jitter Delay (Anti-Bot Window)
         run: |
-          # If manual dispatch, use input; else determine from UTC hour
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             SELECTED_MODE="${{ github.event.inputs.mode }}"
             echo "TARGET_MODE=${SELECTED_MODE}" >> $GITHUB_ENV
             echo "Manual trigger mode: ${SELECTED_MODE} (No jitter delay)"
           else
-            # Calculate current IST Time (UTC + 5:30)
-            UTC_H=$(date -u +%-H)
-            UTC_M=$(date -u +%-M)
-            TOTAL_MIN=$(( UTC_H * 60 + UTC_M + 330 ))
-            IST_H=$(( (TOTAL_MIN / 60) % 24 ))
-            IST_M=$(( TOTAL_MIN % 60 ))
-            echo "Current IST Time: ${IST_H}:${IST_M} (UTC: ${UTC_H}:${UTC_M})"
+            CRON_EXPR="${{ github.event.schedule }}"
+            echo "Triggered by schedule cron: '${CRON_EXPR}'"
 
-            # Smart Timezone Adaptor: Run target mode based on actual triggered IST hour
-            if [ "$IST_H" -ge 5 ] && [ "$IST_H" -lt 12 ]; then
-              echo "TARGET_MODE=morning" >> $GITHUB_ENV
-            elif [ "$IST_H" -ge 12 ] && [ "$IST_H" -lt 17 ]; then
-              echo "TARGET_MODE=afternoon" >> $GITHUB_ENV
-            else
-              echo "TARGET_MODE=evening" >> $GITHUB_ENV
-            fi
-            
+            # Map exact cron trigger to intended shift so GitHub cron delays never skip India portals
+            case "${CRON_EXPR}" in
+              "37 1 * * *")
+                echo "TARGET_MODE=morning" >> $GITHUB_ENV
+                echo "Matched morning cron -> TARGET_MODE=morning"
+                ;;
+              "23 7 * * *")
+                echo "TARGET_MODE=afternoon" >> $GITHUB_ENV
+                echo "Matched afternoon cron -> TARGET_MODE=afternoon"
+                ;;
+              "07 12 * * *")
+                echo "TARGET_MODE=evening" >> $GITHUB_ENV
+                echo "Matched evening cron -> TARGET_MODE=evening"
+                ;;
+              *)
+                # Fallback to IST hour if triggered by an unrecognized schedule
+                UTC_H=$(date -u +%-H)
+                UTC_M=$(date -u +%-M)
+                TOTAL_MIN=$(( UTC_H * 60 + UTC_M + 330 ))
+                IST_H=$(( (TOTAL_MIN / 60) % 24 ))
+                if [ "$IST_H" -ge 5 ] && [ "$IST_H" -lt 12 ]; then
+                  echo "TARGET_MODE=morning" >> $GITHUB_ENV
+                elif [ "$IST_H" -ge 12 ] && [ "$IST_H" -lt 17 ]; then
+                  echo "TARGET_MODE=afternoon" >> $GITHUB_ENV
+                else
+                  echo "TARGET_MODE=evening" >> $GITHUB_ENV
+                fi
+                ;;
+            esac
+
             # Natural human jitter delay: 10s to 120s
             DELAY=$(( (RANDOM % 110) + 10 ))
             echo "Simulating natural human timing. Sleeping for ${DELAY} seconds..."
