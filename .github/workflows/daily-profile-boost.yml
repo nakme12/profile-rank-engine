@@ -72,6 +72,7 @@ jobs:
               rm -f "$out"
               echo "⚠️ Skipped $out (secret missing or invalid)"
             fi
+            return 0
           }
           restore_secret "${{ secrets.NAUKRI_AUTH_STATE }}" "auth/naukri-state.json"
           restore_secret "${{ secrets.INSTAHYRE_AUTH_STATE }}" "auth/instahyre-state.json"
